@@ -10,7 +10,7 @@ REPO="results/"; OUT="report/source/"
 NETS={"resnet18":"ResNet-18","convnext_tiny":"ConvNeXt-Tiny","swin_tiny":"Swin-Tiny"}; SHORT={"resnet18":"ResNet","convnext_tiny":"ConvNeXt","swin_tiny":"Swin"}
 BLUE,ORANGE,VIOLET,AQUA,INK,MUTED="#257de0","#f47230","#6a4ce2","#00b894","#222222","#6b6b6b"
 plt.rcParams.update({"font.family":"Times New Roman","font.size":9,"axes.spines.top":False,"axes.spines.right":False,"axes.edgecolor":"#9a9a9a","axes.linewidth":.6,"xtick.color":INK,"ytick.color":INK,"axes.grid":True,"axes.grid.axis":"y","grid.color":"#e6e6e6","grid.linewidth":.6,"axes.axisbelow":True,"pdf.fonttype":42,"xtick.major.size":0,"ytick.major.size":0})
-m=pd.read_csv(REPO+"metrics.csv"); c=pd.concat([pd.read_csv(REPO+f) for f in ["calibration.csv","matched_probe.csv"]]); p=pd.read_csv(REPO+"probe_features.csv"); r=pd.read_csv(REPO+"robustness.csv"); q=pd.read_csv(REPO+"quality.csv")
+m=pd.read_csv(REPO+"metrics.csv"); c=pd.concat([pd.read_csv(REPO+f) for f in ["calibration.csv","matched_probe.csv"]]); p=pd.read_csv(REPO+"probe_features.csv"); r=pd.read_csv(REPO+"robustness.csv")
 M=m.drop_duplicates(["net","seed","patients","fold","method","domain"]).groupby(["domain","net","patients","method"])[["balanced","auc"]].mean()*100
 C=c.groupby(["domain","net","patients","method","mode"])[["ba","auc","brier","ece"]].mean(); N=[10,25,50,100,250]
 def line(ax,x,y,col,mk,ls="-",**k): ax.plot(x,y,color=col,marker=mk,ms=4.6,lw=1.6,ls=ls,mec="white",mew=.7,**k)
@@ -58,11 +58,21 @@ p["feat"]=np.where(p.seed.astype(str)=="imagenet","imagenet","aptos"); F=p.group
 tab("t_inet",[(SHORT[n] if k=="imagenet" else "")+" & "+("ImageNet" if k=="imagenet" else "APTOS")+" & "+" & ".join(o(F[n,k,b]) for b in N)+r" \\" for n in NETS for k in ["imagenet","aptos"]])
 W=lambda k,d:M.loc[(d,"resnet18",100,k),"balanced"]
 tab("t_replay",[f"{a} & {b} & {o(W(k,'source'))} & {o(W(k,'source_recalibrated'))} & {o(W(k,'target'))}"+r" \\" for a,b,k in [(16,1,"buffer16"),(64,1,"buffer64"),(128,1,"distill"),(256,1,"buffer256"),(128,0.25,"weight025"),(128,4,"weight4")]])
-Q=q[(q.domain=="target")&(q.patients==100)].groupby(["net","good_quality","method"]).balanced.mean()*100
-tab("t_quality",[SHORT[n]+" & "+" & ".join(f"${o(Q[n,k,'original'])}\\to{o(Q[n,k,'linear'])}$" for k in [0,1])+r" \\" for n in NETS])
 I=pd.read_csv(REPO+"intervals_report.csv").set_index(["domain","metric","left","right","net"])
 rows=[]
 for i,(lab,d,v,a,b) in enumerate([("Target BA, full $-$ original","target","ba","full","original"),("Target AUROC, full $-$ original","target","auc","full","original"),("Target BA, probe $-$ full","target","ba","linear","full"),("Target AUROC, probe $-$ full","target","auc","linear","full"),("Source BA, full $-$ original, inherited cutoff","source","ba","full","original"),("Source BA, full $-$ original, new cutoff","source_recalibrated","ba","full","original"),("Source AUROC, full $-$ original","source","auc","full","original")]):
     x=[I.loc[(d,v,a,b,n)] for n in NETS]
     rows.append(lab+" & "+" & ".join(f"${k.difference:+.2f}$ $[{k.lower:.2f}, {k.upper:.2f}]$" for k in x)+r" \\"+("[2pt]" if i in (1,3) else ""))
 tab("t_ci",rows)
+# Messidor-2 and severity
+X=pd.read_csv(REPO+"messidor2.csv"); X=X[X.patients.isin([0,100])].groupby(["net","method","mode"])[["ba","auc"]].mean()*100
+tab("t_third",[(SHORT[n] if k=="original" else "")+f" & {l} & {o(X.ba[n,k,'shipped'])} & {o(X.ba[n,k,'new cutoff'])} & {o(X.auc[n,k,'shipped'])}"+r" \\"+(r"[2pt]" if k=="linear" and n!="swin_tiny" else "") for n in NETS for k,l in [("original","Original"),("threshold","DeepDRiD cutoff"),("linear","Linear probe")]])
+S=pd.read_csv(REPO+"severity.csv").set_index(["metric","cohort","net","method","grade"]).value.sort_index(); H=["DeepDRiD","Messidor-2"]
+flag=lambda h,n,k,g:o(S["rate",h,n,k,g] if g else 100-S["rate",h,n,k,g])
+tab("t_grade",[(SHORT[n] if k=="original" else "")+f" & {l} & "+" & ".join(flag(H[0],n,k,g) for g in range(5))+r" \\"+(r"[2pt]" if k=="full" and n!="swin_tiny" else "") for n in NETS for k,l in [("original","Original"),("linear","Linear probe"),("full","Full tuning")]])
+f,A=plt.subplots(1,3,figsize=(6.9,2.15),sharey=True)
+for ax,net in zip(A,NETS):
+    for h,col,mk in [(H[0],BLUE,"o"),(H[1],ORANGE,"^")]:
+        for k,ls,l in [("original",(0,(4,2)),"original"),("linear","-","probe")]: line(ax,range(4),S["auc",h,net,k].loc[[1,2,3,4]],col,mk,ls,label=f"{h}, {l}")
+    ax.set_xticks(range(4),["1","2","3","4"]); ax.set_xlabel("Retinopathy grade"); ax.set_title(NETS[net],fontsize=10); ax.set_ylim(50,101)
+A[0].set_ylabel("AUROC against grade 0 (%)"); f.tight_layout(rect=(0,.1,1,1),w_pad=1); legend(f,A[0],4,-.02); f.savefig(OUT+"grades.pdf"); plt.close(f)

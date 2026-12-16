@@ -104,6 +104,50 @@ def check(tex='report/source/main.tex'):
     quoted('rises from 0.104 to 0.106',[cal(cn,250,'linear',mode,'brier') for mode in ['fixed','affine']],3)
     r=pd.read_csv('results/robustness.csv').groupby(['net','recipe'])[['damaged','external']].mean()*100
     quoted('a 5.9-point gain for ResNet on synthetic damage that shrinks to 0.8 points',list(r.loc[(rn,'damage')]-r.loc[(rn,'standard')]))
+
+    # Messidor-2
+    x=pd.read_csv('results/messidor2.csv').query('patients in [0,100]').groupby(['method','mode','net'])[['ba','auc']].mean()*100
+    gaps=pd.read_csv('results/messidor2_intervals.csv').set_index(['metric','left','right','net']).sort_index()
+    def gap(v,left,right):return gaps.loc[(v,left,right)].loc[nets]
+    recut=gap('ba','original new cutoff','original shipped')
+    quoted('adds 5.4 points of BA for ResNet, 2.8 for ConvNeXt and 1.1 for Swin, where the interval of $-0.3$ to 2.6 includes zero',[*recut.difference,recut.lower[sw],recut.upper[sw]])
+    assert (recut.lower[[rn,cn]]>0).all()
+    quoted('a new threshold recovers at most 5.4 points',[recut.difference.max()])
+    quoted(r'no model in the table passes 71.4\%',[x.ba.max()])
+    ours=x.auc['original','shipped']
+    quoted(r'is 74.3\% to 78.2\%, against 85.5\% to 89.4\% on DeepDRiD',[ours.min(),ours.max(),a.original.min(),a.original.max()])
+    lift=(a.linear-a.original).xs(100,level='patients')
+    quoted('raised DeepDRiD AUROC by 3.8 to 5.2 points',[lift.min(),lift.max()])
+    rank3=gap('auc','linear auc','original auc')
+    quoted('lowers AUROC by 1.1 points for ResNet and 2.8 for ConvNeXt',list(-rank3.difference[[rn,cn]]))
+    assert (rank3.upper[[rn,cn]]<0).all() and abs(rank3.difference[sw])<.05
+    quoted('beat the original ResNet by 4.9 points of BA',[gap('ba','linear shipped','original shipped').difference[rn]])
+    quoted('a cutoff chosen on DeepDRiD gain 5.7 points',[gap('ba','threshold shipped','original shipped').difference[rn]])
+    quoted('trails by 0.3 points for ResNet and 2.3 for ConvNeXt, and leads by 1.4 for Swin',list(gap('ba','linear new cutoff','original new cutoff').difference*[-1,-1,1]))
+    one=pd.read_csv('results/messidor2_released.csv').set_index('model').auc*100
+    quoted(r'is 69.4\% and 71.2\%, against 73.2\% for the model they started from',[one.full,one.distill,one.original])
+
+    # Severity
+    v=pd.read_csv('results/severity.csv')
+    level=v[v.metric=='auc'].set_index(['cohort','method','net','grade']).value.sort_index()
+    rate=v[v.metric=='rate'].set_index(['cohort','net','method','grade']).value.sort_index()
+    quoted(r'with AUROC of at least 96.0\%',[min(level.xs(g,level='grade').min() for g in [3,4])])
+    mild=level.xs(1,level='grade')
+    spans=[f(mild[d,k]) for d,k in [('DeepDRiD','original'),('Messidor-2','original')] for f in [min,max]]
+    quoted(r'reach 66.1\% to 67.0\% on DeepDRiD and 58.5\% to 59.6\% on Messidor-2',spans)
+    quoted(r'between 77.9\% and 81.3\%, while the Messidor-2 values stay between 55.0\% and 59.0\%',[f(mild[d,'linear']) for d in ['DeepDRiD','Messidor-2'] for f in [min,max]])
+    share={d:pd.read_csv(f'splits/{f}.csv').query('grade>0').grade.value_counts(normalize=True).sort_index() for d,f in [('DeepDRiD','deepdrid'),('Messidor-2','messidor2')]}
+    assert [round(100*share[d][1]) for d in ['Messidor-2','DeepDRiD']]==[37,20]
+    weighted={(d,m):(level[d,'original'].unstack()*share[m]).sum(axis=1)[nets] for d,m in [('DeepDRiD','DeepDRiD'),('Messidor-2','Messidor-2'),('Messidor-2','DeepDRiD')]}
+    assert abs(weighted['Messidor-2','Messidor-2']-ours[nets]).max()<1e-6
+    quoted(r'would score 83.0\%, 86.3\% and 85.3\% on Messidor-2',list(weighted['Messidor-2','DeepDRiD']))
+    closed=100*(weighted['Messidor-2','DeepDRiD']-ours[nets])/(a.original.xs(100,level='patients')[nets]-ours[nets])
+    assert r'closing 69\% to 78\% of the gap' in text and [round(closed.min()),round(closed.max())]==[69,78],closed
+    quoted(r'at 98.6\% AUROC on Messidor-2 but flags only 80.0\%',[level['Messidor-2','original',rn,4],rate['Messidor-2',rn,'original',4]])
+    assert rate['Messidor-2',rn,'linear',4]==100
+    quoted(r'from 34.1\% to 77.5\%, and false alarms from 16.9\% to 38.0\%',[rate['DeepDRiD',cn,k,1] for k in ['original','full']]+[100-rate['DeepDRiD',cn,k,0] for k in ['original','full']])
+    found=[[rate['Messidor-2',n,k,1] for n in nets] for k in ['original','linear']]
+    quoted(r'flag only 1.7\% to 10.2\% of mild cases on Messidor-2, and the probes 12.9\% to 33.8\%',[f(v) for v in found for f in [min,max]])
     return count
 
 if __name__=='__main__':

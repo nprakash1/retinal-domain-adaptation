@@ -8,7 +8,7 @@ How much does a diabetic retinopathy classifier gain from a small labelled sampl
 
 ## Main finding
 
-An outdated decision cutoff explains most of what looked like forgetting, and most of the apparent gap between adaptation methods.
+On DeepDRiD, an outdated decision cutoff explains most of what looked like forgetting, and most of the apparent gap between adaptation methods. A third collection shows the limit. On Messidor-2 the models also rank patients worse, mainly because it has more mild disease, and a new cutoff cannot fix that.
 
 | Linear probe minus full tuning, target balanced accuracy (points) | Default cutoffs | After matched calibration |
 |---|---:|---:|
@@ -22,6 +22,28 @@ Features trained on APTOS also matter. With 25 labelled patients, a probe on the
 [Matched probes](results/matched_probe.csv) · [Feature comparison](results/probe_features.csv) · [Regularization sweep](results/probe_strength.csv) · [Report intervals](results/intervals_report.csv)
 
 Run `python verify_report.py` to recompute the numbers quoted in the report's text from these tables. `python report/build.py` regenerates its tables and charts in [report/source](report/source).
+
+## Third collection and severity
+
+Messidor-2 is used only for testing (1,740 photos, 723 positive). The analysis [plan](results/messidor2_plan.md) was written before any of its photos were scored. Values are for the original models, in percent.
+
+| Architecture | Shipped cutoff | New cutoff | Messidor-2 AUROC | DeepDRiD AUROC | AUROC change from the DeepDRiD probe (95% interval) |
+|---|---:|---:|---:|---:|---:|
+| ResNet-18 | 60.9 | 66.3 | 74.3 | 85.5 | -1.11 (-2.27 to -0.03) |
+| ConvNeXt-Tiny | 68.7 | 71.4 | 78.2 | 89.4 | -2.78 (-4.44 to -1.22) |
+| Swin-Tiny | 68.0 | 69.1 | 76.9 | 88.9 | -0.01 (-1.08 to 1.03) |
+
+Severe and proliferative disease (grades 3 and 4) is ranked well on both collections, with AUROC of at least 96%. Mild disease (grade 1) is not. Probes fitted on 100 DeepDRiD patients raise its AUROC from 66-67% to 78-81% there, but it stays at 55-59% on Messidor-2. Mild cases are 37% of the positives in Messidor-2 and 20% in DeepDRiD. Reweighting to the DeepDRiD grade mix closes 69-78% of the AUROC gap. That calculation was added after the results were known.
+
+[Messidor-2 metrics](results/messidor2.csv) · [Intervals](results/messidor2_intervals.csv) · [Released checkpoints](results/messidor2_released.csv) · [Results by grade](results/severity.csv)
+
+Files in Messidor-2 do not identify patients, so neighboring files are resampled in blocks of ten. Only its file names and grades are included here. Its photos come from the [Messidor program partners](https://www.adcis.net/en/third-party/messidor2/) and may not be redistributed. To rerun, unpack the training bundle in the repo root and run the commands below on an AutoMorph-preprocessed MESSIDOR2 folder.
+
+```bash
+python -m dr.external prepare PATH_TO_MESSIDOR2_FOLDER
+python -m dr.external study
+python -m dr.severity PATH_TO_RESULTS_ZIP
+```
 
 ## Expanded results
 
@@ -101,7 +123,7 @@ Use the training notebook on a Colab GPU. Put dr-expanded-private.zip at the top
 
 ## Project map
 
-Training and preprocessing live in dr/train.py, dr/data.py and dr/damage.py. dr/pilot.py and dr/adaptation.py implement the two adaptation protocols. dr/matched.py fits the matched probes and the ImageNet comparison. It needs the training bundle's photos and checkpoints. dr/bootstrap.py computes the report's intervals from the private results archive. dr/report.py aggregates results. dr/inference.py computes positive-class Grad-CAM overlays. Heatmaps indicate score influence and do not validate lesion localization.
+Training and preprocessing live in dr/train.py, dr/data.py and dr/damage.py. dr/pilot.py and dr/adaptation.py implement the two adaptation protocols. dr/matched.py fits the matched probes and the ImageNet comparison. It needs the training bundle's photos and checkpoints. dr/bootstrap.py computes the report's intervals from the private results archive. dr/external.py tests the models on Messidor-2 and dr/severity.py breaks results down by grade. dr/report.py aggregates results. dr/inference.py computes positive-class Grad-CAM overlays. Heatmaps indicate score influence and do not validate lesion localization.
 
 The five example images are first-by-grade held-out fold examples from DeepDRiD (Liu et al.), cropped and resized to 256 pixels, shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Original IDs are the filenames. All other dataset photos and checkpoints stay outside Git.
 

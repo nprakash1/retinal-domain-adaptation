@@ -26,4 +26,9 @@ def test_matched_probe():
     keys=['net','seed','patients','fold','domain','mode']
     assert len(probe)==810 and set(map(tuple,probe[keys].values))==set(map(tuple,cal[keys].values))
 def test_report():
-    assert check()>50
+    assert check()>100
+def test_messidor():
+    # Three original models, then 225 probes and 225 cutoffs per network set, each under two cutoffs.
+    d=pd.read_csv('results/messidor2.csv')
+    assert len(d)==2*(9+225+225) and not d.duplicated(['net','seed','patients','fold','method','mode']).any()
+    assert len(pd.read_csv('splits/messidor2.csv'))==1740
