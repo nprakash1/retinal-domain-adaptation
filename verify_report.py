@@ -1,0 +1,110 @@
+"""Recompute every result quoted in the report's text from results/ and compare.
+
+    python verify_report.py
+
+Needs only the public tables. Tables and figures come from report/build.py.
+"""
+import re
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+rn,cn,sw=nets=['resnet18','convnext_tiny','swin_tiny']
+budgets=[10,25,50,100,250]
+small=[50,100,250]
+
+def check(tex='report/source/main.tex'):
+    text=re.sub(r'\s+',' ',Path(tex).read_text())
+    count=0
+    def quoted(phrase,values,digits=1):
+        # The phrase must appear in the report and its decimals must match the recomputed values.
+        nonlocal count
+        assert phrase in text,phrase
+        found=[float(x) for x in re.findall(r'-?\d+\.\d+',phrase.replace('--',' '))]
+        assert len(found)==len(values),phrase
+        for said,value in zip(found,values):
+            assert abs(said-value)<=.5*10**-digits+1e-6,(phrase,said,value)
+            count+=1
+
+    m=pd.read_csv('results/metrics.csv').drop_duplicates(['net','seed','patients','fold','method','domain'])
+    m=m.groupby(['domain','net','patients','method'])[['balanced','auc']].mean()*100
+    b,a=[m.loc['target'][v].unstack('method') for v in ['balanced','auc']]
+    s,re_cut=[m.loc[d].balanced.unstack('method') for d in ['source','source_recalibrated']]
+    c=pd.concat([pd.read_csv(f'results/{f}.csv') for f in ['calibration','matched_probe']])
+    c=c.groupby(['domain','net','patients','method','mode'])[['ba','auc','brier','ece']].mean()
+    def cal(net,n,method,mode,v='ba',domain='target'):return c.loc[(domain,net,n,method,mode),v]
+    ci=pd.read_csv('results/intervals_report.csv').set_index(['domain','metric','left','right','net']).sort_index()
+    settings=[(net,n) for net in nets for n in small]
+
+    # Abstract and introduction
+    quoted(r'ResNet-18 source accuracy from 97.0\% to 81.4\%, and one new threshold restores it to 96.0\%',[s.original[rn,100],s.full[rn,100],re_cut.full[rn,100]])
+    quoted(r'97.0\% balanced accuracy on its own test set reaches 70.7\%',[s.original[rn,100],b.original[rn,100]])
+    lead={mode:np.array([100*(cal(*k,'linear',mode)-cal(*k,'full',mode)) for k in settings]) for mode in ['fixed','affine']}
+    quoted('beats fine-tuning by 3.2 points on average',[lead['fixed'].mean()])
+    quoted('as much as 8.3 points at default thresholds and by at most 0.7 points',[lead['fixed'].max(),abs(lead['affine']).max()])
+    assert abs(lead['affine'].mean())<.1
+
+    # Two metrics
+    assert (a.full>a.original).all() and (b.full<b.original).sum()==10 and (b.full<b.original)[[cn,sw]].all()
+    assert (np.diff(a.full.unstack('patients')[budgets])>0).all() and b.full[cn,250]<b.full[cn,10]
+    others=['original','threshold','partial','full','hard','distill']
+    assert (b.linear>b[others].max(axis=1)).sum()==(a.linear>a[others].max(axis=1)).sum()==13
+    quoted('ConvNeXt loses 3.6 points of BA while gaining 2.8 points of AUROC',[b.original[cn,100]-b.full[cn,100],a.full[cn,100]-a.original[cn,100]])
+    quoted('by 6.7 points of BA and 1.1 points of AUROC',[b.linear[cn,100]-b.full[cn,100],a.linear[cn,100]-a.full[cn,100]])
+    quoted('ranges from 0.0 to 1.5 points',[(a.linear-a.full).min(),(a.linear-a.full).max()])
+    sweep=pd.read_csv('results/probe_strength.csv').groupby(['net','C']).ba.mean()*100
+    quoted(r'BA stays within 81.9--84.3\% and 81.9--83.8\%',[f(sweep[n]) for n in [cn,sw] for f in [min,max]])
+    quoted(r'the range is 78.3--82.3\% against 80.1\%',[min(sweep[rn]),max(sweep[rn]),b.full[rn,100]])
+    assert all(sweep[n].min()>b.full[n,100] for n in [cn,sw])
+
+    # Matched calibration
+    methods=['linear','full','distill','rank']
+    spread=[np.ptp([100*cal(cn,100,k,mode) for k in methods]) for mode in ['fixed','affine']]
+    quoted('span 6.1 points on ConvNeXt. After affine calibration they span 0.7',spread)
+    quoted('by 0.5 to 8.3 points by default, 3.2 on average',[lead['fixed'].min(),lead['fixed'].max(),lead['fixed'].mean()])
+    quoted('between $-0.5$ and $+0.7$ points',[lead['affine'].min(),lead['affine'].max()])
+    quoted('averages 0.05',[lead['affine'].mean()],2)
+    assert all(cal(*k,'linear','fixed','auc')>cal(*k,'full','fixed','auc') for k in settings)
+    def gain(net,mode):return 100*(cal(net,100,'full','affine')-cal(net,100,'original',mode))
+    quoted('by 3.7 points for ResNet, 1.9 for ConvNeXt and 2.6 for Swin',[gain(n,'affine') for n in nets])
+    quoted('by 9.6 points for ResNet, 2.0 for ConvNeXt and 2.1 for Swin',[gain(n,'fixed') for n in nets])
+    better=pd.DataFrame({n:[100*(cal(net,n,k,'affine')-cal(net,n,k,'threshold')) for net in nets for k in methods] for n in small})
+    assert (better[50]>0).all() and abs(better[250].mean())<.1
+    quoted('by 2.3 points on average',[better[50].mean()])
+    probes=pd.read_csv('results/probe_features.csv')
+    colab=pd.read_csv('results/metrics.csv').query("method=='linear' and domain=='target'").drop_duplicates(['net','seed','patients','fold'])
+    both=probes[probes.seed!='imagenet'].astype({'seed':int}).merge(colab,on=['net','seed','patients','fold'])
+    assert len(both)==225 and 100*abs(both.ba-both.balanced).max()<.3
+
+    # Source retention
+    quoted('The ResNet loss grows to 19.4 points at 250 patients, and a new threshold returns it to 95.8',[s.original[rn,250]-s.full[rn,250],re_cut.full[rn,250]])
+    quoted(r'ConvNeXt recovers from 94.7\% to 98.7',[s.full[cn,100],re_cut.full[cn,100]])
+    quoted('ResNet source AUROC falls by 0.41 points',[-ci.loc[('source','auc','full','original',rn),'difference']],2)
+    quoted('15.6-point drop',[s.original[rn,100]-s.full[rn,100]])
+    assert max(abs(t.full[sw,n]-s.original[sw,n]) for t in [s,re_cut] for n in budgets)<1.05
+
+    # Feature source
+    probes['trained']=probes.seed!='imagenet'
+    f=probes.groupby(['trained','net','patients']).ba.mean()*100
+    worth=(f[True]-f[False]).unstack('patients')
+    assert (worth>0).all().all() and f[False][cn,250]<f[True][cn,25]
+    quoted('5.1 to 7.8 points with 10 patients and 0.8 to 2.5 points with 250',[worth[10].min(),worth[10].max(),worth[250].min(),worth[250].max()])
+
+    # Replay, ranking and probabilities
+    quoted(r'ResNet keeps 95.9\% source BA with hard replay and 96.2\% with distillation, against 81.4',[s[k][rn,100] for k in ['hard','distill','full']])
+    d=ci.loc[('target','ba','distill','hard')]
+    quoted('adds 0.2 points over hard replay',[d.difference[rn]])
+    quoted('It adds 0.9 for ConvNeXt and 1.0 for Swin',[d.difference[cn],d.difference[sw]])
+    assert d.lower[rn]<0<min(d.lower[cn],d.lower[sw])
+    quoted('even 16 stored images keep 95.8',[s.buffer16[rn,100]])
+    quoted(r'retains 96.1\%, 99.1\% and 98.9',[100*cal(n,100,'full','affine',domain='source') for n in nets])
+    rank={dom:np.array([100*(cal(*k,'rank','affine',domain=dom)-cal(*k,'distill','affine',domain=dom)) for k in settings]) for dom in ['source','target']}
+    assert (rank['source']>0).sum()==8 and rank['source'].max()<1 and abs(rank['target']).max()<.8
+    quoted('Brier score from 0.121 to 0.113 and ECE from 0.094 to 0.067',[cal(cn,250,'full',mode,v) for v in ['brier','ece'] for mode in ['fixed','affine']],3)
+    quoted('rises from 0.104 to 0.106',[cal(cn,250,'linear',mode,'brier') for mode in ['fixed','affine']],3)
+    r=pd.read_csv('results/robustness.csv').groupby(['net','recipe'])[['damaged','external']].mean()*100
+    quoted('a 5.9-point gain for ResNet on synthetic damage that shrinks to 0.8 points',list(r.loc[(rn,'damage')]-r.loc[(rn,'standard')]))
+    return count
+
+if __name__=='__main__':
+    print(check(),'quoted numbers match results/')

@@ -1,0 +1,24 @@
+# Data, weights and anything showing dataset images stay out of git
+data/
+checkpoints/
+local/
+# Made by the notebook
+rerun/
+analysis.log
+
+*.zip
+*.pt
+*.pth
+kaggle.json
+
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+.DS_Store
+source.csv
+dr-expanded-v1/
+*.tmp
+.env
+results/aptos/
+results/deepdrid/
