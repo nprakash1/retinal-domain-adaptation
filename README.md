@@ -72,8 +72,20 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pytest -q tests
+```
+
+### Run the demo
+
+Download the three [demo model files](https://github.com/nprakash1/retinal-domain-adaptation/releases/tag/demo-weights) (about 45 MB each), then start the app.
+
+```bash
+curl -fL --create-dirs -o "local/demo/#1.pt" "https://github.com/nprakash1/retinal-domain-adaptation/releases/download/demo-weights/{original,full,distill}.pt"
 python -m streamlit run demo/app.py
 ```
+
+The app opens in a browser and compares the original, fully tuned and distilled models on five held-out photographs. Without the model files, only its results tabs work. For the optional live inference section of the evaluation notebook, run the same curl command there with a leading `!` after the first cell.
+
+### Evaluate the results
 
 Open the evaluation notebook in Jupyter or Colab. Its aggregate tables require no patient images or weights. In Colab, the first cell clones this repository.
 
@@ -84,7 +96,7 @@ Use the training notebook on a Colab GPU. Put dr-expanded-private.zip at the top
 - ROBUSTNESS trains and evaluates the standard and damage recipes. PROBES reruns the repeated linear probes. PILOT reruns the three-fold study.
 - STAGES accepts core, sweep and architectures. Use one runtime per output folder. Completed JSON groups resume automatically. Never mix runs from different source weights.
 - Copy metrics.csv and quality.csv from the experiment folder into results/ for analysis. Keep per-image JSON private. The evaluation notebook reads metrics.csv when present. Each complete method and budget has 15 fold-seed groups per architecture.
-- EXPORT trains two demo variants and saves three weights under My Drive/retinal-demo. Copy them into local/demo for live predictions. The example model uses fold 0, seed 0 and 100 patients. Its scores are illustrative and may differ by device.
+- EXPORT trains two demo variants and saves three weights under My Drive/retinal-demo. Copy them into local/demo to replace the released files. The example model uses fold 0, seed 0 and 100 patients. Its scores are illustrative and may differ by device.
 - The pilot tunes the final block for partial tuning. Expanded partial tuning updates the top two stages. Distillation uses teacher predictions at temperature 2 on source training examples. The sweep varies replay count and distillation weight separately.
 
 ## Project map
