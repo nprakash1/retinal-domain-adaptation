@@ -8,6 +8,7 @@
 \icmltitlerunning{Decision Thresholds and Retinal Domain Adaptation}
 \newcommand{\wide}[3]{\begin{figure*}[t]\centering\includegraphics[width=\textwidth]{#1.pdf}\vspace{-6pt}\caption{#2}\label{#3}\end{figure*}}
 \makeatletter\newcommand{\rows}[1]{\@@input #1.tex }\makeatother
+\widowpenalty=10000 \clubpenalty=10000
 \begin{document}
 \twocolumn[
 \icmltitle{How Much Did the Classifier Forget?\\Decision Thresholds and Domain Adaptation for Diabetic Retinopathy}
@@ -19,87 +20,108 @@
 \vskip 0.3in]
 \printAffiliationsAndNotice{}
 \begin{abstract}
-When a retinal classifier is adapted to a new hospital's photographs, its accuracy can fall on the old data and even on the new data. I show that much of this loss comes from an outdated decision threshold. Three image classifiers trained on APTOS are adapted to DeepDRiD with 10 to 250 labeled patients, using seven strategies and 1,050 training runs. Full fine-tuning improves target AUROC in all 15 architecture and budget settings, yet target balanced accuracy falls below the unadapted model in 10 of them. Judged by accuracy at default thresholds, a linear probe on frozen features beats fine-tuning by 3.2 points on average across nine matched settings. Once both are calibrated on the same held-out patients, the average lead is below 0.1 points. Forgetting follows the same pattern. Fine-tuning on 100 patients lowers ResNet-18 source accuracy from 97.0\% to 81.4\%, and one new threshold restores it to 96.0\% with no weight changed. The argument has a limit. On Messidor-2, a third collection used only for testing, a new threshold recovers at most 5.4 points, the probe's ranking gain does not carry over, and mild disease is ranked little better than chance. Transfer studies should report a ranking metric and a recalibrated threshold before concluding that a method has failed or that a model has forgotten.
+A retinal classifier can be adapted to work with data from a new hospital, but its accuracy can decrease on both the new and original datasets. I demonstrate that much of this decrease can be attributed to an outdated decision threshold. Across seven strategies and 1,050 training runs, I train three image classifiers on APTOS and adapt them to DeepDRiD using 10 to 250 labeled patients. Full fine-tuning improves target AUROC in all 15 architecture and patient-budget settings, but the unadapted model maintains higher balanced accuracy in 10 cases. A linear probe on frozen features outperforms fine-tuning by an average of 3.2 percentage points at default thresholds across nine matched settings. The average lead drops below 0.1 percentage points once both methods are calibrated on the same held-out patients. Forgetting follows the same pattern. Fine-tuning ResNet-18 on 100 patients lowers its source balanced accuracy from 97.0\% to 81.4\%, but recalibration restores it to 96.0\% without changing any model weights. However, on a third dataset, Messidor-2, the probe's ranking advantage does not persist, and recalibration recovers at most 5.4 percentage points. Future transfer studies should report a recalibrated threshold and a ranking metric before concluding that a method has failed or a model has forgotten previously learned information.
 \end{abstract}
 
 \section{Introduction}
-Diabetic retinopathy can be detected from photographs of the retina, and deep networks do this well on images similar to their training data \citep{gul}. Performance is less certain at a new hospital, where cameras, patients and preprocessing differ. In this study a ResNet-18 with 97.0\% balanced accuracy on its own test set reaches 70.7\% on a second public collection. The usual remedy is to collect some local labels and update the model. Two questions follow. How many labeled patients does that take? And what happens to performance on the original data?
 
-Both questions are normally answered by counting correct decisions, and a decision depends on two things: the score a model gives an image and the threshold applied to that score. Consider a diseased eye with a score of 2 and a healthy eye with a score of $-1$. A threshold of zero separates them. If an update adds 2 to every score, both eyes are now called diseased and balanced accuracy falls to 50\%. The model still ranks the two eyes correctly, and a threshold of 2 restores both decisions. Someone who sees only the accuracy would conclude that the update destroyed useful knowledge.
+Deep neural networks can accurately detect diabetic retinopathy in retinal photographs similar to those used during training \citep{gul}. However, this performance does not always carry over to new hospitals, where imaging equipment, preprocessing techniques and patient populations may differ. In this study, a ResNet-18 classifier achieves 97.0\% balanced accuracy on its original test set but only 70.7\% on a second public dataset. A common approach is to collect labeled photographs from the new hospital and adapt the model accordingly. This raises two questions. How many labeled patients are needed to improve performance, and how does adaptation affect performance on the original dataset?
 
-This paper measures how often that mistake would be made in a realistic adaptation study. I adapt three architectures with seven strategies at five patient budgets, and evaluate each model by its accuracy at the default threshold, its accuracy after recalibration, and its threshold-free ranking. The findings are:
-\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\topsep}{2pt}
-\item \textbf{Accuracy and ranking disagree about adaptation.} Full tuning raises target AUROC in all 15 settings but lowers target balanced accuracy in 10, including every ConvNeXt and Swin setting (Section~\ref{sec:two}).
-\item \textbf{Calibration removes most of the gap between methods.} A linear probe leads full tuning by as much as 8.3 points at default thresholds and by at most 0.7 points after matched calibration (Section~\ref{sec:cal}).
-\item \textbf{Most measured forgetting is a moved threshold.} For ResNet-18 at 100 patients, 94\% of the source accuracy loss is recovered without changing a weight (Section~\ref{sec:forget}).
-\item \textbf{Source training still matters.} Features trained on APTOS reach with 25 target patients roughly what ImageNet features need 100 or more to reach (Section~\ref{sec:inet}).
-\item \textbf{Adaptation is local.} On a third collection, probes fitted to DeepDRiD rank no better than the original models, and most mild cases are missed (Section~\ref{sec:third}).
+Both questions are typically answered by measuring how often the model makes correct predictions. However, each prediction depends on the score assigned to an image and the threshold applied to that score. Consider a healthy eye with a score of $-1$ and a diseased eye with a score of 1. A threshold of zero correctly classifies both eyes. If an update increases both scores by 2, the model now classifies both eyes as diseased. Despite the decrease in accuracy, the model still ranks the two eyes correctly. Increasing the threshold by 2 restores both correct predictions. Looking at accuracy alone would suggest that the model had lost its ability to distinguish between the two eyes.
+
+In this paper, I investigate how often this occurs during domain adaptation. I compare three architectures using seven adaptation strategies across five patient budgets. Each model is evaluated at its default threshold, after recalibration and according to its ability to rank images independently of a threshold. The study has five main findings.
+\setlength{\leftmargini}{1.3em}\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\topsep}{2pt}
+\item \textbf{Accuracy and ranking disagree about adaptation.} Full fine-tuning improves target AUROC in all 15 settings but reduces target balanced accuracy in 10, including every ConvNeXt and Swin setting (Section~\ref{sec:two}).
+\item \textbf{Calibration removes most of the gap between methods.} Linear probing outperforms full fine-tuning by up to 8.3 percentage points at default thresholds, but by at most 0.7 points after matched affine calibration (Section~\ref{sec:cal}).
+\item \textbf{Recalibration reverses most apparent forgetting.} Adjusting the decision threshold alone recovers 94\% of the source accuracy loss for ResNet-18 adapted to 100 patients (Section~\ref{sec:forget}).
+\item \textbf{Source training improves label efficiency.} With 25 target patients, APTOS-trained features achieve performance comparable to that of ImageNet features requiring 100 or more patients (Section~\ref{sec:inet}).
+\item \textbf{Adaptation gains are dataset-specific.} On Messidor-2, probes trained on DeepDRiD fail to improve ranking over the original models and miss most cases of mild disease (Sections~\ref{sec:third} and~\ref{sec:grades}).
 \end{itemize}
 
 \section{Related Work}
-\textbf{Fine-tuning and frozen features.} \citet{kum} show that fine-tuning can distort pretrained features and do worse than a linear probe under distribution shift. \citet{kir} find that retraining only the last layer is enough to remove much of a network's reliance on spurious cues. Both results motivate the linear probe used here as a strong, inexpensive control. I add the question of how much of a probe's advantage remains when its competitor is allowed to choose a new threshold.
 
-\textbf{Forgetting.} Learning without Forgetting \citep{li} uses a model's earlier outputs as distillation targets \citep{hint} to limit the damage from new training. The closest prior result is from class-incremental learning, where \citet{wu} trace part of the forgetting to a biased final layer and correct it with two parameters fitted on held-out data. I find a related effect in a different setting, where the label set is fixed and the image source changes.
+\textbf{Fine-tuning and frozen features.} \citet{kum} show that pretrained feature representations can become distorted after fine-tuning, leading to worse performance than linear probing under distribution shift. \citet{kir} suggest that retraining only a model's final layer reduces its dependence on spurious correlations. These findings motivate the use of a linear probe as a baseline for domain adaptation. I investigate this comparison further by examining whether the linear probe's advantage remains when both methods can recalibrate their decision thresholds.
 
-\textbf{Calibration and thresholds.} \citet{guo} rescale network outputs after training to obtain better probabilities. \citet{sae} adjust outputs when class frequencies change between training and use. Class frequency cannot explain the present effect: 51\% of the APTOS evaluation images and 54\% of the DeepDRiD images are positive, and balanced accuracy does not depend on prevalence. The threshold has to move because the scores themselves have moved.
+\textbf{Catastrophic forgetting.} Learning without Forgetting \citep{li} applies knowledge distillation \citep{hint} to preserve previously learned information while adapting to new data. In a study involving class-incremental learning, \citet{wu} use two parameters fitted on held-out data to reduce the bias in the final classification layer that contributes to observed forgetting. I consider a similar problem in domain adaptation, where the classification task remains the same but the distribution of input images changes.
+
+\textbf{Calibration and decision thresholds.} \citet{guo} indicate that predicted probabilities can be improved simply by rescaling network outputs. \citet{sae} suggest adjusting classifier outputs to account for differences in class frequencies between training and deployment. In this study, differences in disease prevalence alone are unlikely to explain the observed performance degradation. Positive cases account for 51\% of APTOS evaluation images and 54\% of DeepDRiD images, and balanced accuracy is independent of class prevalence. I therefore investigate whether shifts in the distribution of model scores render the original decision threshold suboptimal after adaptation.
 
 \section{Data and Evaluation}
-\subsection{Source and target}
-The source is APTOS 2019 \citep{aptos}, with 3,662 fundus photographs. The copy used here had already been preprocessed with AutoMorph \citep{auto}. Grade 0 is negative and grades 1 to 4 are positive. Byte-identical files are grouped so that no duplicate crosses a split, which leaves 2,933 training, 365 validation and 364 test images. APTOS does not identify patients, so two different photographs of one patient could still fall in different splits.
 
-The target is the regular fundus portion of DeepDRiD \citep{liu}: 2,000 photographs from 500 patients, four per patient, of which 1,086 are positive. Each label describes the photographed eye. Images are cropped to the retina, stored at $256\times256$ and resized to $224\times224$. A third collection, Messidor-2, is used only for testing (Section~\ref{sec:third}).
+\subsection{Source and target}
+
+The source dataset, APTOS 2019 \citep{aptos}, contains 3,662 fundus photographs previously processed with AutoMorph \citep{auto}. Grade 0 is classified as negative and grades 1 to 4 as positive. Byte-identical images are grouped within the same split, resulting in 2,933 training, 365 validation and 364 test images. Since APTOS does not provide patient identifiers, different photographs of the same patient may appear across multiple splits.
+
+The target dataset is the regular fundus subset of DeepDRiD \citep{liu}, containing 2,000 photographs from 500 patients, with four photographs per patient and 1,086 positive images. Each label corresponds to the photographed eye. Images are cropped to the retina, stored at $256\times256$ and resized to $224\times224$. A third dataset, Messidor-2, is used exclusively for testing (Section~\ref{sec:third}).
 
 \subsection{Patient budgets}
-A five-fold partition holds out 100 target patients at a time. Within the other 400, one fixed random order defines nested samples of 10, 25, 50, 100 and 250 patients, so a budget of 25 patients supplies 100 photographs. All methods see the same patients at a given budget, and no held-out patient contributes to adaptation or calibration. Every result averages three source training seeds and five folds. These 15 measurements share patients and are not independent replications.
+
+I use five-fold cross-validation, holding out 100 target patients per fold. From the remaining 400, a fixed random ordering defines nested samples of 10, 25, 50, 100 and 250 patients. A budget of 25 patients therefore provides 100 photographs. All methods use the same patients at each budget, with held-out patients excluded from adaptation and calibration. Results are averaged across three source training seeds and five folds. These 15 measurements share patients and are therefore not independent replications.
 
 \subsection{Metrics}
-For a logit $z$ and threshold $c$, the model predicts disease when $z\ge c$. Balanced accuracy (BA) averages the true positive and true negative rates,
+
+For a logit $z$ and threshold $c$, the model predicts disease when $z\ge c$. Balanced accuracy (BA) is the average of the true positive and true negative rates,
 \begin{equation}
  B(c)=\tfrac12[\Pr(z\geq c\mid y=1)+\Pr(z<c\mid y=0)].
 \end{equation}
-AUROC is the probability that a random positive image scores above a random negative one. It is unchanged by any increasing transformation of the scores, so it separates a loss of ranking from a misplaced threshold. Brier score and ten-bin expected calibration error (ECE) describe the quality of the predicted probabilities.
 
-\textbf{Uncertainty.} Intervals are 95\% percentile intervals from 2,000 paired bootstrap draws at 100 patients. Target draws resample patients within each test fold and keep each patient's four photographs together. Source draws resample test images. Differences are averaged over seeds and folds. The intervals condition on the trained models and are not adjusted for multiple comparisons.
+AUROC measures the probability that a randomly selected positive image receives a higher score than a randomly selected negative image. Because AUROC is independent of the decision threshold, it helps distinguish a decline in ranking performance from a poorly chosen cutoff. The Brier score and ten-bin expected calibration error (ECE) measure the quality of predicted probabilities.
+
+\textbf{Uncertainty.} I calculate 95\% percentile intervals using 2,000 paired bootstrap samples at a budget of 100 patients. Target samples are drawn at the patient level within each test fold, keeping all four photographs together. Source samples are drawn at the image level. Differences are averaged across seeds and folds. The intervals are conditional on the trained models and are not adjusted for multiple comparisons.
 
 \section{Methods}
+
 \subsection{Source models}
-ResNet-18 \citep{he}, ConvNeXt-Tiny \citep{conv} and Swin-Tiny \citep{swin} start from ImageNet weights and end in a single logit. The head is trained for three epochs, then the head and the upper two stages for twelve more, using AdamW with batches of 32 and cosine decay. The head learning rate is $10^{-3}$ and then $3\times10^{-4}$, with $10^{-4}$ for the encoder. The source threshold maximizes BA on APTOS validation images.
+
+ResNet-18 \citep{he}, ConvNeXt-Tiny \citep{conv} and Swin-Tiny \citep{swin} are initialized with ImageNet weights and modified to output a single logit. Training begins with three epochs on the classification head, followed by twelve epochs on the head and upper two stages. All models use AdamW with batches of 32 and cosine learning rate decay. The head learning rate starts at $10^{-3}$ and decreases to $3\times10^{-4}$ for the second phase, with $10^{-4}$ for the encoder. The source threshold maximizes BA on APTOS validation images.
 
 \subsection{Adaptation strategies}
-The \emph{original} model is applied unchanged. \emph{New cutoff only} keeps its scores and picks a threshold on the labeled target sample. The \emph{linear probe} standardizes the frozen penultimate features and fits a class-balanced logistic regression with inverse regularization $C=0.001$, predicting positive above a logit of zero. \emph{Partial tuning} updates the upper two stages and the head. \emph{Full tuning} updates every weight. Both use five epochs of AdamW without weight decay, at $10^{-4}$ for the head and $10^{-5}$ for the encoder, and keep the source threshold. Normalization statistics stay fixed and stochastic depth is off.
 
-Two further strategies are allowed to revisit 128 stored APTOS training images. Each step adds a batch of 32 of them. \emph{Hard replay} uses their labels. \emph{Distillation} instead matches the frozen source logits $u_i$ with the student logits $z_i$ at temperature $T=2$,
+I compare seven adaptation strategies. The \emph{original} model is evaluated without modification. \emph{New cutoff only} retains the original scores and selects a threshold using labeled target images. \emph{Linear probing} standardizes the frozen penultimate features and fits a class-balanced logistic regression with inverse regularization strength $C=0.001$ and a decision threshold of zero.
+
+\emph{Partial tuning} updates the upper two stages and classification head, while \emph{full tuning} updates all model weights. Both use five epochs of AdamW without weight decay, with learning rates of $10^{-4}$ for the head and $10^{-5}$ for the encoder. The source threshold and normalization statistics remain fixed, and stochastic depth is disabled.
+
+The remaining two strategies revisit 128 stored APTOS training images, sampling 32 at each training step. \emph{Hard replay} uses their original labels. \emph{Distillation} trains the student to match the frozen teacher's predictions using source logits $u_i$ and student logits $z_i$ at temperature $T=2$,
 \begin{equation}
  L_D=\frac{T^2}{M}\sum_{i=1}^{M}H(\sigma(u_i/T),\sigma(z_i/T)),
 \end{equation}
-where $H$ is binary cross-entropy. The main study contains 900 neural runs and a 150-run ablation of the replay settings.
+where $H$ denotes binary cross-entropy. The main study consists of 900 neural training runs and a 150-run ablation of the replay settings.
 
 \subsection{A ranking-preservation loss}
-If a moved threshold is cheap to repair, the student need not match the teacher's absolute scores. It only needs to keep their order. Let $\mathcal P$ be the replay pairs with $u_i>u_j$. The ranking variant replaces $L_D$ with
+
+If recalibration can correct shifts in model scores, preserving the teacher's relative ordering of images may be sufficient. To test this hypothesis, I introduce a ranking-preservation loss. Let $\mathcal P$ represent the replay pairs for which $u_i>u_j$. The ranking variant replaces $L_D$ with
 \begin{equation}
  L_R=\frac{\sum_{(i,j)\in\mathcal P}[1-(z_i-z_j)]_+}
  {\max(1,|\mathcal P|)},
 \end{equation}
-which penalizes the student until the preferred image leads by one logit. Adding a constant to every score leaves the loss unchanged, so the model is free to shift.
+which penalizes the student until the higher-ranked image leads by at least one logit. Adding a constant to every score leaves the loss unchanged, allowing the overall score distribution to shift.
 
 \subsection{Matched calibration}
 \label{sec:protocol}
-Comparing a probe, whose threshold is fitted to the target, with a tuned network, whose threshold is inherited from the source, mixes two differences. A second study removes one of them. The last fifth of each target sample is reserved for calibration, so a budget of 100 patients means 80 for training and 20 for calibration. Full tuning, distillation, ranking and the probe are refitted on the same reduced samples. Three rules are then applied to the same scores:
-\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\topsep}{2pt}
-\item \textbf{Default.} The inherited source threshold for networks and zero for the probe.
-\item \textbf{New cutoff.} The threshold with the best BA on the calibration patients.
-\item \textbf{Affine.} A fit of $p=\sigma(e^{a}z+b)$ that minimizes Brier score plus $10^{-4}(a^2+b^2)$, predicting positive at $p\ge0.5$.
-\end{itemize}
-The affine map is increasing, so it cannot change AUROC. Source performance uses the same rules fitted on APTOS validation images, which assumes the source of a photograph is known. This study adds 405 neural runs at budgets of 50, 100 and 250 patients. Its probes use features extracted again on a second machine. Repeating the 225 main-study probes from those features changes no score by more than 0.012 and no BA by more than 0.3 points.
 
-\wide{metrics}{The same adapted models under two metrics. Top: target balanced accuracy at each method's default threshold. Bottom: target AUROC, which does not use a threshold. For ConvNeXt and Swin, full tuning falls below the original model in accuracy while rising above it in ranking. Points average three seeds and five folds, and budgets are evenly spaced on the axis.}{fig:two}
+The initial comparison between linear probing and fine-tuning introduces an important difference. The probe learns its decision boundary from the target data, while the fine-tuned network retains its original source threshold. This makes it difficult to determine how much of the performance gap comes from the adaptation strategy itself.
+
+To address this, I reserve the final fifth of each target sample for calibration. A budget of 100 patients therefore provides 80 patients for training and 20 for calibration. Full tuning, distillation, ranking preservation and linear probing are repeated using the same reduced training samples. Each model is then evaluated under three decision rules.
+\setlength{\leftmargini}{1.3em}\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\topsep}{2pt}
+\item \textbf{Default.} The inherited source threshold for neural networks and zero for the linear probe.
+\item \textbf{New cutoff.} The threshold that maximizes BA on the calibration patients.
+\item \textbf{Affine.} A transformation $p=\sigma(e^{a}z+b)$ that minimizes the Brier score plus $10^{-4}(a^2+b^2)$, predicting disease at \mbox{$p\ge0.5$}.
+\end{itemize}
+
+The affine transformation preserves the ordering of scores and therefore leaves AUROC unchanged. Source evaluation uses the same calibration procedures fitted on APTOS validation images, assuming the origin of each photograph is known.
+
+This study adds 405 neural training runs across budgets of 50, 100 and 250 patients. Probe features were extracted again on a second machine. Repeating the 225 original probes with these features changes no individual score by more than 0.012 and no BA by more than 0.3 percentage points.
+
+\wide{metrics}{The same models under two metrics: target balanced accuracy at default thresholds (top) and AUROC, which needs no threshold (bottom). For ConvNeXt and Swin, full tuning falls below the original model in accuracy but rises above it in ranking.}{fig:two}
 
 \section{Results}
+
 \subsection{Synthetic damage does not replace target labels}
-A preliminary experiment asks whether target labels are needed at all. The damage recipe adds blur, reduced resolution, noise and color shifts during source training. Testing averages two severities of seven corruptions, including defocus, haze, glare and JPEG compression. Table~\ref{tab:damage} shows a 5.9-point gain for ResNet on synthetic damage that shrinks to 0.8 points on DeepDRiD. ConvNeXt and Swin lose target accuracy. Robustness to simulated defects did not carry over to a new collection, so the remaining experiments use the base models and target labels.
+
+I first investigate whether training on artificially degraded images can improve performance without collecting target labels. The training augmentations include blur, reduced resolution, noise and color shifts. Evaluation covers two severity levels of seven image corruptions, including defocus, haze, glare and JPEG compression. As shown in Table~\ref{tab:damage}, ResNet gains 5.9 percentage points on artificially degraded images but only 0.8 points on DeepDRiD. ConvNeXt and Swin both lose target accuracy. Given this limited transfer, the remaining experiments use the original source models and labeled target data.
 
 \begin{table}[t]
-\caption{Source training with ordinary augmentation (Base) or added synthetic damage. Mean BA (\%) over five ResNet seeds and three seeds for the others. DeepDRiD is tested without adaptation.}\vskip 2pt
+\caption{Mean BA (\%) after source training with ordinary augmentation (Base) or added synthetic damage, over five ResNet seeds and three for the others. DeepDRiD is unadapted.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}llrrr@{}}\toprule
 Model & Training & Clean & Damaged & DeepDRiD\\\midrule
@@ -109,7 +131,7 @@ Model & Training & Clean & Damaged & DeepDRiD\\\midrule
 \end{table}
 
 \begin{table}[t]
-\caption{Target performance (\%) with 100 labeled patients at default thresholds. RN is ResNet-18 and CN is ConvNeXt-Tiny. Bold marks the best value in each column.}\vskip 2pt
+\caption{Target performance (\%) at 100 patients and default thresholds. RN: ResNet-18, CN: ConvNeXt-Tiny, bold: best.}\vskip 2pt
 \centering\small\setlength{\tabcolsep}{3.6pt}
 \begin{tabular}{@{}lrrrrrr@{}}\toprule
 & \multicolumn{3}{c}{Balanced accuracy} & \multicolumn{3}{c}{AUROC}\\\cmidrule(lr){2-4}\cmidrule(l){5-7}
@@ -119,7 +141,7 @@ Strategy & RN & CN & Swin & RN & CN & Swin\\\midrule
 \end{table}
 
 \begin{table*}[t]
-\caption{Paired differences in percentage points with 95\% bootstrap intervals, at 100 labeled target patients. Each block sets threshold-dependent results beside their ranking counterpart.}\vskip 2pt
+\caption{Paired differences in percentage points with 95\% bootstrap intervals, at 100 labeled target patients.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}lrrr@{}}\toprule
 Comparison & ResNet-18 & ConvNeXt-Tiny & Swin-Tiny\\\midrule
@@ -129,22 +151,26 @@ Comparison & ResNet-18 & ConvNeXt-Tiny & Swin-Tiny\\\midrule
 
 \subsection{Accuracy and ranking disagree}
 \label{sec:two}
-Figure~\ref{fig:two} plots the same models under both metrics. By accuracy, adaptation looks risky. Full tuning leaves ConvNeXt and Swin below their unadapted versions at all five budgets, and ConvNeXt is further below with 250 patients than with 10. By AUROC, full tuning improves all three architectures at every budget, and more labels always help.
 
-Table~\ref{tab:ci} gives the size of the disagreement at 100 patients. ConvNeXt loses 3.6 points of BA while gaining 2.8 points of AUROC, and neither interval contains zero. The network has become better at ordering DeepDRiD photographs. Its scores have also shifted away from a threshold that was chosen on APTOS.
+Figure~\ref{fig:two} illustrates how the choice of evaluation metric changes the interpretation of adaptation. Full fine-tuning reduces balanced accuracy for both ConvNeXt and Swin across all five patient budgets. For ConvNeXt, the performance gap is actually wider with 250 patients than with 10. However, AUROC improves for all three architectures at every budget, with further improvements as more labeled patients become available.
 
-The linear probe has the best mean BA in 13 of the 15 settings and the best AUROC in 13 of 15. Its margin differs sharply between the two. On ConvNeXt it leads full tuning by 6.7 points of BA and 1.1 points of AUROC (Table~\ref{tab:main}). Across all settings the AUROC lead over full tuning ranges from 0.0 to 1.5 points. A small advantage in ranking is therefore reported as a large advantage in accuracy.
+The disagreement is particularly clear for ConvNeXt at 100 patients. Balanced accuracy decreases by 3.6 points while AUROC increases by 2.8 points, with neither confidence interval containing zero (Table~\ref{tab:ci}). The model becomes better at distinguishing diseased eyes from healthy ones, but its scores shift away from the threshold originally selected on APTOS.
 
-The probe's accuracy lead does not hinge on $C=0.001$ for ConvNeXt or Swin. Across five values from $10^{-4}$ to 1 at 100 patients, BA stays within 81.9--84.3\% and 81.9--83.8\%, always above full tuning. For ResNet the range is 78.3--82.3\% against 80.1\% for full tuning, so there the order depends on $C$.
+Linear probing achieves the highest mean BA in 13 of the 15 settings and the highest AUROC in 13 of 15. However, its advantage over full tuning is considerably smaller when measured by AUROC. For example, the probe leads by 6.7 points of BA on ConvNeXt but only 1.1 points of AUROC (Table~\ref{tab:main}). This discrepancy suggests that the default decision thresholds may account for much of the observed accuracy gap.
 
-\wide{rules}{Target balanced accuracy under three decision rules with a budget of 100 patients, 80 for training and 20 for calibration. Within a panel, each line follows one set of scores. Methods that differ by six points at their default thresholds nearly coincide after affine calibration.}{fig:rules}
+I also test whether the probe's advantage depends on the choice of $C=0.001$. Across five values from $10^{-4}$ to 1 at 100 patients, the ConvNeXt and Swin probes consistently outperform full tuning. ResNet is more sensitive to regularization, with BA ranging from 78.3\% to 82.3\% compared with 80.1\% for full tuning.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{rules.pdf}\vspace{-6pt}\caption{Target balanced accuracy under three decision rules at 100 patients. Methods that differ by six points at default thresholds nearly coincide after affine calibration.}\label{fig:rules}\end{figure}
 
 \subsection{Calibration removes most of the gap}
 \label{sec:cal}
-The matched study tests this explanation directly. Figure~\ref{fig:rules} shows that at default thresholds the four methods span 6.1 points on ConvNeXt. After affine calibration they span 0.7. Table~\ref{tab:gap} covers all nine settings. The probe leads full tuning by 0.5 to 8.3 points by default, 3.2 on average. After affine calibration the difference lies between $-0.5$ and $+0.7$ points and averages 0.05.
+
+The matched calibration study directly tests whether differences in decision thresholds explain the performance gap. Figure~\ref{fig:rules} shows that the four adaptation methods differ by up to 6.1 percentage points on ConvNeXt at their default thresholds. After affine calibration, this gap narrows to 0.7 points.
+
+Across the nine settings in Table~\ref{tab:gap}, linear probing initially outperforms full tuning by an average of 3.2 percentage points. Once both methods are calibrated using the same held-out patients, this advantage falls to just 0.05 points under the affine rule. The probe maintains a slightly higher AUROC across all nine settings, but much of its apparent advantage in classification accuracy disappears.
 
 \begin{table}[t]
-\caption{Linear probe minus full tuning on the target, in percentage points. Patients include the fifth reserved for calibration. The first three columns are BA under each rule.}\vskip 2pt
+\caption{Linear probe minus full tuning on the target, in percentage points. The first three columns are BA under each rule.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}lrrrrr@{}}\toprule
 Model & Patients & Default & Cutoff & Affine & AUROC\\\midrule
@@ -152,9 +178,11 @@ Model & Patients & Default & Cutoff & Affine & AUROC\\\midrule
 \end{tabular}\label{tab:gap}
 \end{table}
 
-Adaptation remains worthwhile after calibration. At 100 patients, full tuning with affine calibration beats the original model with the same calibration by 3.7 points for ResNet, 1.9 for ConvNeXt and 2.6 for Swin (Table~\ref{tab:match}). The probe also keeps a slightly higher AUROC in all nine settings. What disappears is the impression that fine-tuning harms these networks on the target.
+Adaptation remains beneficial after calibration. At 100 patients, fully tuned models outperform equally calibrated original models by 3.7 points for ResNet, 1.9 for ConvNeXt and 2.6 for Swin (Table~\ref{tab:match}).
 
-The calibration rule matters when labels are few. With ten calibration patients, affine scaling beats a directly selected cutoff for all 12 combinations of network and method, by 2.3 points on average. With 50 calibration patients the average difference is below 0.1 points. Choosing the single best threshold on 40 photographs is noisy, and fitting a smooth two-parameter curve is less so. Affine calibration can also improve the probabilities. For fully tuned ConvNeXt at 250 patients, it lowers the Brier score from 0.121 to 0.113 and ECE from 0.094 to 0.067. The probe is already well calibrated there, and its Brier score rises from 0.104 to 0.106.
+The choice of calibration method matters most when labeled data are scarce. With ten calibration patients, affine calibration outperforms direct threshold selection across all 12 combinations of architecture and method, averaging a 2.3-point improvement. With 50 calibration patients, the average difference falls below 0.1 points. Selecting an optimal threshold from only 40 photographs appears particularly sensitive to sampling variability.
+
+Affine calibration can also improve predicted probabilities. For fully tuned ConvNeXt at 250 patients, the Brier score decreases from 0.121 to 0.113 and ECE from 0.094 to 0.067. The already well-calibrated linear probe sees a slight increase in Brier score from 0.104 to 0.106.
 
 \begin{table}[t]
 \caption{Affine calibration with a budget of 100 patients. Source BA, target BA and target AUROC in percent.}\vskip 2pt
@@ -165,20 +193,26 @@ Model & Strategy & Source & Target & AUROC\\\midrule
 \end{tabular}\label{tab:match}
 \end{table}
 
-\wide{source}{Source balanced accuracy of fully tuned models. Both solid lines use identical weights and test scores. The second chooses a new threshold on APTOS validation images. For ResNet the apparent loss grows with the target budget, and almost all of it is recovered.}{fig:source}
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{source.pdf}\vspace{-6pt}\caption{Source balanced accuracy of fully tuned models with the inherited cutoff or a new one. Both use identical weights.}\label{fig:source}\end{figure}
 
 \subsection{How much was forgotten?}
 \label{sec:forget}
-The source data show the same effect. After full tuning on 100 target patients, ResNet falls from 97.0\% to 81.4\% on APTOS. With every weight held fixed, a threshold chosen on APTOS validation images gives 96.0\%. The recovered share of the loss is $(96.03-81.39)/(97.01-81.39)=0.937$. Figure~\ref{fig:source} shows this at every budget. The ResNet loss grows to 19.4 points at 250 patients, and a new threshold returns it to 95.8\%. ConvNeXt recovers from 94.7\% to 98.7\% at 100 patients. Swin stays within about one point of its original accuracy under either rule.
 
-The recovery is not complete. ResNet source AUROC falls by 0.41 points and the interval excludes zero (Table~\ref{tab:ci}), so some ranking ability is lost. That loss is small next to the 15.6-point drop in accuracy that a fixed threshold reports.
+A similar pattern emerges when evaluating the adapted models on their original dataset. After full fine-tuning on 100 target patients, ResNet's balanced accuracy on APTOS falls from 97.0\% to 81.4\%. Selecting a new threshold on APTOS validation images restores its accuracy to 96.0\% without changing any model weights. The proportion of the original loss recovered is $(96.03-81.39)/(97.01-81.39)=0.937$.
+
+Figure~\ref{fig:source} shows that this effect persists across patient budgets. At 250 patients, ResNet loses 19.4 points, yet recalibration restores its accuracy to 95.8\%. ConvNeXt similarly recovers from 94.7\% to 98.7\% at 100 patients. Swin remains within approximately one point of its original accuracy under either decision rule.
+
+Some forgetting remains. ResNet's source AUROC decreases by 0.41 points, with a confidence interval that excludes zero (Table~\ref{tab:ci}). However, this decline in ranking performance is considerably smaller than the 15.6-point accuracy loss observed at the original threshold.
 
 \subsection{What did source training contribute?}
 \label{sec:inet}
-A strong probe raises the possibility that any pretrained encoder would do. Table~\ref{tab:inet} repeats the probe on ImageNet features that never saw a retina. Features trained on APTOS are better in every setting, and the advantage is largest when labels are scarce: 5.1 to 7.8 points with 10 patients and 0.8 to 2.5 points with 250. Read across a row, ImageNet features need 100 patients for ResNet and Swin to reach about what APTOS features reach with 25. For ConvNeXt they fall short of that level even with 250. The original classifier performed poorly on the new collection, yet its representation was worth several times as many local labels.
+
+The strong performance of linear probing raises another question. How much of its success comes from training on retinal photographs in the first place? To investigate this, I repeat the experiment using features from models pretrained exclusively on ImageNet (Table~\ref{tab:inet}).
+
+APTOS-trained features outperform ImageNet features in every setting. Their advantage is largest when labels are scarce, ranging from 5.1 to 7.8 points with 10 patients and 0.8 to 2.5 points with 250. For ResNet and Swin, ImageNet features require 100 patients to achieve approximately the same performance that APTOS-trained features achieve with 25. ConvNeXt falls short even with 250 patients. Although the original classifier transfers poorly, its learned features substantially reduce the amount of labeled target data required.
 
 \begin{table}[t]
-\caption{Target BA (\%) of a linear probe on features from ImageNet alone or after APTOS training, by number of labeled patients.}\vskip 2pt
+\caption{Target BA (\%) of a linear probe on ImageNet or APTOS-trained features, by number of labeled patients.}\vskip 2pt
 \centering\small\setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{@{}llrrrrr@{}}\toprule
 Model & Features & 10 & 25 & 50 & 100 & 250\\\midrule
@@ -187,10 +221,13 @@ Model & Features & 10 & 25 & 50 & 100 & 250\\\midrule
 \end{table}
 
 \subsection{Do replay and ranking help?}
-Replay protects the inherited threshold. At 100 patients, ResNet keeps 95.9\% source BA with hard replay and 96.2\% with distillation, against 81.4\% without either. Most of the benefit therefore comes from seeing source images again. Distillation adds 0.2 points over hard replay on the target for ResNet, with an interval that includes zero. It adds 0.9 for ConvNeXt and 1.0 for Swin, with intervals that do not. Table~\ref{tab:replay} shows little sensitivity to buffer size or loss weight, and even 16 stored images keep 95.8\%.
+
+Replay helps preserve source performance when the original decision threshold remains fixed. At 100 patients, ResNet retains 95.9\% source BA with hard replay and 96.2\% with distillation, compared with 81.4\% without either. Much of the benefit therefore appears to come from revisiting source images during adaptation.
+
+On the target dataset, distillation improves over hard replay by 0.2 points for ResNet, with a confidence interval that includes zero. The improvements are 0.9 points for ConvNeXt and 1.0 for Swin, with both intervals excluding zero. Table~\ref{tab:replay} shows little sensitivity to replay buffer size or loss weight. Even a buffer of 16 images preserves 95.8\% source BA.
 
 \begin{table}[t]
-\caption{ResNet replay ablation at 100 patients. Each row changes one setting from a buffer of 128 images and a distillation weight of 1. BA in percent.}\vskip 2pt
+\caption{ResNet replay ablation at 100 patients (BA, \%). Rows change one setting from a buffer of 128 and a weight of 1.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}rrrrr@{}}\toprule
 && \multicolumn{2}{c}{APTOS} & \\\cmidrule(lr){3-4}
@@ -199,32 +236,35 @@ Buffer & Weight & Inherited & New cutoff & DeepDRiD\\\midrule
 \end{tabular}\label{tab:replay}
 \end{table}
 
-Ranking preservation performs as intended but does not win. After affine calibration its target BA is within 0.8 points of distillation in all nine settings, and its source BA is higher in eight. The largest source gain is under one point. Once recalibration is available, full tuning without replay also retains 96.1\%, 99.1\% and 98.9\% of source BA for the three networks at 100 patients (Table~\ref{tab:match}). Replay helps most when one threshold must serve both collections.
+Ranking preservation achieves results comparable to distillation. After affine calibration, its target BA remains within 0.8 points of distillation across all nine settings, while its source BA is higher in eight. However, these differences are small. Recalibrated full tuning without replay also achieves source BA of 96.1\%, 99.1\% and 98.9\% across the three architectures at 100 patients (Table~\ref{tab:match}). Replay appears most useful when both datasets must share a single decision threshold.
 
 \subsection{Does it hold on a third collection?}
 \label{sec:third}
-Messidor-2 \citep{dec} tests the same models on photographs that played no part in the study. The analysis was written down before any of them was scored. The copy used here has 1,744 photographs, with grade counts that match the adjudicated labels of \citet{kra}. Without four duplicates, 1,740 remain, of which 723 are positive. Table~\ref{tab:third} applies each original model, and each cutoff and probe fitted on 100 DeepDRiD patients, without change. The new cutoff is chosen on four fifths of Messidor-2 and applied to the rest. Files do not identify patients, so ten neighboring files at a time stay together in this split and in the bootstrap.
+
+To evaluate whether these findings generalize further, I test the same models on Messidor-2 \citep{dec}, a dataset that played no role in the previous experiments. The analysis was specified before any photographs were scored. The version used here contains 1,744 photographs, with grade counts matching the adjudicated labels of \citet{kra}. Removing four duplicates leaves 1,740 photographs, including 723 positive cases.
+
+Table~\ref{tab:third} compares the original models with the thresholds and linear probes fitted on 100 DeepDRiD patients. Each is first evaluated without modification. A new threshold is then selected using four fifths of Messidor-2 and evaluated on the remaining images. Since patient identifiers are unavailable, groups of ten neighboring files are kept together during partitioning and bootstrapping.
 
 \begin{table}[t]
-\caption{Messidor-2 performance (\%) without training on it. Shipped uses the threshold each model arrives with. New uses a threshold chosen on Messidor-2.}\vskip 2pt
+\caption{Messidor-2 performance (\%) at the default threshold or at a new one chosen on Messidor-2.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}llrrr@{}}\toprule
 && \multicolumn{2}{c}{Balanced accuracy} &\\\cmidrule(lr){3-4}
-Model & Strategy & Shipped & New & AUROC\\\midrule
+Model & Strategy & Default & New & AUROC\\\midrule
 \rows{t_third}\bottomrule
 \end{tabular}\label{tab:third}
 \end{table}
 
-The threshold explains much less here. A new cutoff adds 5.4 points of BA for ResNet, 2.8 for ConvNeXt and 1.1 for Swin, where the interval of $-0.3$ to 2.6 includes zero. Even then, no model in the table passes 71.4\%. The ranking itself is worse: AUROC for the original models is 74.3\% to 78.2\%, against 85.5\% to 89.4\% on DeepDRiD.
+Recalibration provides a considerably smaller benefit on Messidor-2. A new threshold improves BA by 5.4 points for ResNet, 2.8 for ConvNeXt and 1.1 for Swin, whose confidence interval of $-0.3$ to 2.6 includes zero. Even after recalibration, no model exceeds 71.4\% BA. The original models also perform considerably worse at ranking images, with AUROC ranging from 74.3\% to 78.2\%, compared with 85.5\% to 89.4\% on DeepDRiD.
 
-Adapting to DeepDRiD did not improve ranking on Messidor-2. The probe raised DeepDRiD AUROC by 3.8 to 5.2 points. On Messidor-2 it lowers AUROC by 1.1 points for ResNet and 2.8 for ConvNeXt, with intervals that exclude zero, and leaves Swin unchanged. The probe does beat the original ResNet by 4.9 points of BA at shipped thresholds. Yet the original scores with a cutoff chosen on DeepDRiD gain 5.7 points, so that benefit came from the threshold. With new cutoffs the probe trails by 0.3 points for ResNet and 2.3 for ConvNeXt, and leads by 1.4 for Swin.
+The ranking improvements from linear probing do not generalize to Messidor-2. Although the probe increases DeepDRiD AUROC by 3.8 to 5.2 points, it reduces Messidor-2 AUROC by 1.1 points for ResNet and 2.8 for ConvNeXt, while leaving Swin essentially unchanged. Both decreases have confidence intervals that exclude zero.
 
-Only one fully tuned and one distilled ResNet were stored. Their AUROC on Messidor-2 is 69.4\% and 71.2\%, against 73.2\% for the model they started from, which is too little to judge how tuning transfers.
+Only one fully tuned and one distilled ResNet checkpoint were retained. Their respective AUROC values of 69.4\% and 71.2\% fall below their original model's 73.2\%, although these individual runs are insufficient to draw broader conclusions about how fine-tuning transfers.
 
-\wide{grades}{Ranking by severity, for the original models and for probes fitted on 100 DeepDRiD patients. Each point is the AUROC of one grade against grade 0, so no threshold is involved. All models separate grades 3 and 4 well on both collections. The probe improves mild disease (grade 1) on DeepDRiD only.}{fig:grades}
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{grades.pdf}\vspace{-6pt}\caption{AUROC of each grade against grade 0, for the original models and for probes fitted on 100 DeepDRiD patients. The probe improves mild disease (grade 1) on DeepDRiD only.}\label{fig:grades}\end{figure}
 
 \begin{table}[t]
-\caption{Share of DeepDRiD photographs flagged as diseased (\%) at default thresholds, by grade, at 100 patients. Grade 0 counts false alarms.}\vskip 2pt
+\caption{DeepDRiD photographs flagged as diseased (\%) at default thresholds and 100 patients. Grade 0 gives false alarms.}\vskip 2pt
 \centering\small
 \begin{tabular}{@{}llrrrrr@{}}\toprule
 Model & Strategy & 0 & 1 & 2 & 3 & 4\\\midrule
@@ -234,33 +274,47 @@ Model & Strategy & 0 & 1 & 2 & 3 & 4\\\midrule
 
 \subsection{Which grades are missed?}
 \label{sec:grades}
-Figure~\ref{fig:grades} separates the grades. Every model ranks severe and proliferative disease (grades 3 and 4) above healthy eyes on both collections, with AUROC of at least 96.0\%. Mild disease is different. The original models reach 66.1\% to 67.0\% on DeepDRiD and 58.5\% to 59.6\% on Messidor-2. The probe lifts the DeepDRiD values to between 77.9\% and 81.3\%, while the Messidor-2 values stay between 55.0\% and 59.0\%. What it learned about mild disease appears to be specific to DeepDRiD, perhaps to its cameras or its graders.
 
-Case mix accounts for much of the drop between collections. Mild cases are 37\% of the positives in Messidor-2 and 20\% in DeepDRiD, and overall AUROC is the average of the grade values weighted by these shares. With DeepDRiD's shares, the original models would score 83.0\%, 86.3\% and 85.3\% on Messidor-2, closing 69\% to 78\% of the gap. This calculation was added after the Messidor-2 results were known.
+To understand why performance declines on Messidor-2, I examine how well each model distinguishes individual disease grades from healthy eyes. Figure~\ref{fig:grades} shows that all models distinguish severe and proliferative disease (grades 3 and 4) from healthy eyes with an AUROC of at least 96.0\% on both datasets.
 
-Thresholds still decide who is missed. At shipped thresholds, the original models flag only 1.7\% to 10.2\% of mild cases on Messidor-2, and the probes 12.9\% to 33.8\%. The original ResNet ranks proliferative disease at 98.6\% AUROC on Messidor-2 but flags only 80.0\% of the 35 cases. The probe flags all of them. On DeepDRiD (Table~\ref{tab:grade}), full tuning raises the share of mild cases that ConvNeXt finds from 34.1\% to 77.5\%, and false alarms from 16.9\% to 38.0\%. This is the pattern of Section~\ref{sec:two}, better ranking with a misplaced threshold.
+Mild disease presents a greater challenge. The original models achieve AUROC values of 66.1\% to 67.0\% on DeepDRiD and 58.5\% to 59.6\% on Messidor-2. Linear probing improves these values to between 77.9\% and 81.3\% on DeepDRiD, while performance on Messidor-2 remains between 55.0\% and 59.0\%. The improvements in identifying mild disease appear specific to DeepDRiD, potentially reflecting differences in imaging equipment or grading practices.
 
-\begin{figure*}[t]\centering\includegraphics[width=.8\textwidth]{demo.pdf}\vspace{-6pt}\caption{The demonstration on held-out DeepDRiD photograph 107\_r1 (grade 1). Overlays show positive-class Grad-CAM \citep{cam} and numbers are logits. Only the distilled model exceeds the inherited threshold of $-0.94$. Image adapted from DeepDRiD \citep{liu}, CC BY-SA 4.0.}\label{fig:demo}\end{figure*}
+Differences in disease severity also contribute to the overall performance gap. Mild cases account for 37\% of positive images in Messidor-2 and 20\% in DeepDRiD. Because overall AUROC is a weighted average of grade-specific AUROC values, these differences affect the aggregate results. Reweighting Messidor-2 using DeepDRiD's grade distribution raises the original models' AUROC to 83.0\%, 86.3\% and 85.3\%, closing 69\% to 78\% of the gap. I conducted this analysis after observing the Messidor-2 results.
+
+The decision threshold still determines which cases are missed. At default thresholds, the original models detect only 1.7\% to 10.2\% of mild cases on Messidor-2, compared with 12.9\% to 33.8\% for the probes. On DeepDRiD, full tuning increases ConvNeXt's detection of mild cases from 34.1\% to 77.5\%, but also increases false alarms from 16.9\% to 38.0\% (Table~\ref{tab:grade}). This illustrates the disagreement between ranking and classification accuracy discussed in Section~\ref{sec:two}.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{demo.pdf}\vspace{-6pt}\caption{Logits and Grad-CAM overlays \citep{cam} for photograph 107\_r1. The inherited threshold is $-0.94$. Adapted from DeepDRiD \citep{liu}, CC BY-SA 4.0.}\label{fig:demo}\end{figure}
 
 \section{Demonstration}
-The accompanying application runs a photograph through three ResNet models from one seed and fold: original, fully tuned and distilled, the latter two adapted with 100 patients. It reports each logit and decision and draws a Grad-CAM overlay. The reference grade never enters the models.
 
-Figure~\ref{fig:demo} shows one diseased eye from the test fold. The original model scores it at $-7.95$. Full tuning raises the score to $-1.25$ and distillation to $-0.75$. With an inherited threshold of $-0.94$, only the distilled model is counted as correct. The two adapted scores differ by half a logit, while both moved more than six logits from the original. The overlays illustrate the computation and do not establish that a lesion was found.
+The accompanying application compares three ResNet models trained using the same seed and fold. These include the original classifier, a fully fine-tuned model and a distilled model, with the latter two adapted using 100 patients. For each photograph, the application displays the predicted logit, classification decision and a Grad-CAM visualization. The reference grade is displayed separately and is never provided to the models.
+
+Figure~\ref{fig:demo} illustrates the results for a diseased eye from the test fold. The original model assigns a score of $-7.95$. Full fine-tuning raises the score to $-1.25$, while distillation raises it to $-0.75$. At the inherited threshold of $-0.94$, only the distilled model correctly identifies the disease. A difference of just half a logit separates the two adapted models' scores, yet they produce opposite decisions. The Grad-CAM overlays illustrate which regions influence each prediction without establishing whether the model identified a specific lesion.
 
 \section{Discussion}
-\textbf{Recommendations.} For a new collection with few labels, fit a linear probe first. It needs no GPU training, ranks at least as well as full tuning in these experiments, and comes with a usable threshold. Do not assume that it carries over to the next collection. If the network is tuned, reserve some labeled patients for calibration, and prefer a smooth fit over a searched threshold when there are few of them. Before reporting that a model has forgotten, report its source AUROC and its accuracy at a new threshold. If either holds up, recalibration should be tried before retraining.
 
-\textbf{Limitations.} All adaptation uses one target cohort. DeepDRiD informed the pilot work, the fixed probe setting and the follow-up questions, so the held-out folds protect against fitting to test patients but not against choosing questions that suit this dataset. The matched probe, the ImageNet features and the sweep over $C$ were added after the main results were known. Messidor-2 was untouched, but it tests only transfer without local training. Adapting to it, with patient identities, is the most important next step. The calibration runs stored summaries without per-photograph scores, so Tables~\ref{tab:gap} and~\ref{tab:match} have no intervals, and differences of a few tenths of a point should not be interpreted.
+\textbf{Recommendations.} When adapting a classifier to a new dataset with limited labels, I recommend starting with a linear probe. Fitting the probe is computationally inexpensive and, in these experiments, produces ranking performance comparable to or better than full fine-tuning. However, the Messidor-2 results demonstrate that improvements on one dataset may not generalize to another.
 
-The networks share one short training schedule, and separate tuning could change their order. Mild disease is the weakest point of every model, and experts themselves often disagree about grades \citep{kra}. APTOS splits cannot be verified at patient level, and source BA near 97\% may partly reflect similar images across splits. Finally, balanced accuracy weights both errors equally. A screening program would choose its threshold from the cost of a missed case, and none of the thresholds here is a clinical recommendation.
+When fine-tuning a network, reserving a small portion of labeled patients for calibration can substantially improve classification accuracy. With limited calibration data, fitting a smooth transformation appears more reliable than directly searching for an optimal threshold. Before concluding that a model has forgotten previously learned information, researchers should examine its source AUROC and reevaluate its accuracy using a threshold selected on source validation data. This provides a relatively inexpensive way to determine whether further training is necessary.
+
+\textbf{Limitations.} All adaptation experiments use a single target cohort. DeepDRiD informed the preliminary experiments, the choice of probe regularization and several follow-up questions. Although the held-out folds prevent models from training on test patients, the research questions themselves may favor characteristics of this dataset. The matched probe comparison, ImageNet feature comparison and sweep over $C$ were added after the main results were known.
+
+Messidor-2 provides an independent evaluation of transfer without local model training. A useful next step would be to repeat the adaptation experiments on Messidor-2 with patient identifiers available. Additionally, the calibration experiments stored aggregate metrics without individual photograph scores. Consequently, Tables~\ref{tab:gap} and~\ref{tab:match} lack confidence intervals, and differences of a few tenths of a percentage point should be interpreted cautiously.
+
+All networks share a relatively short training schedule, and tuning each architecture separately could change their relative performance. Mild disease remains difficult for every model, and disagreement among expert graders introduces additional uncertainty \citep{kra}. APTOS also lacks patient identifiers, so similarities between training and test photographs may partly explain the source BA of approximately 97\%.
+
+Finally, balanced accuracy assigns equal importance to both types of classification errors. A clinical screening program would need to consider the consequences of missing a diseased patient when selecting a threshold. The thresholds evaluated in this study are intended solely for experimental comparison.
 
 \section{Conclusion}
-An unexamined threshold produced two misleading conclusions in this study: that fine-tuning harms strong networks on a new collection, and that it erases what they knew about the old one. Ranking metrics and a small calibration set corrected both. With 100 labeled patients, a fifth of them kept for calibration, full tuning raised target accuracy over the unadapted model by 9.6 points for ResNet, 2.0 for ConvNeXt and 2.1 for Swin. On DeepDRiD, the choice among adaptation methods mattered less than whether the threshold was revisited. Messidor-2 showed where that argument stops. A threshold cannot repair ranking, and the ranking gained on DeepDRiD did not transfer.
+
+This study demonstrates how an outdated decision threshold can make fine-tuning appear harmful on a new dataset and exaggerate the extent of forgetting on the original dataset. Evaluating ranking performance and recalibrating the threshold substantially changes both conclusions.
+
+With 100 labeled patients, a fifth reserved for calibration, full fine-tuning improves target balanced accuracy over the unadapted model at its original threshold by 9.6 points for ResNet, 2.0 for ConvNeXt and 2.1 for Swin. On DeepDRiD, recalibrating the decision threshold matters more than the choice of adaptation strategy. Messidor-2 demonstrates the limits of this approach. Recalibration cannot recover lost ranking ability, and the ranking improvements observed on DeepDRiD do not generalize to a third dataset.
 
 \section*{Author and contributions}
-This is an individual project by Neal Prakash. I selected the project direction and ran the Colab experiments.
 
-\noindent\textbf{Data.} Messidor-2 was kindly provided by the \href{https://www.adcis.net/en/third-party/messidor2/}{Messidor program partners}. \textbf{Code.}\ \href{https://github.com/nprakash1/retinal-domain-adaptation}{github.com/nprakash1/retinal-domain-adaptation}
+This is an individual project by Neal Prakash. I selected the research direction and conducted the training experiments using Google Colab.
+\textbf{Data.} Messidor-2 was kindly provided by the \href{https://www.adcis.net/en/third-party/messidor2/}{Messidor program partners}. \textbf{Code.}\ \href{https://github.com/nprakash1/retinal-domain-adaptation}{github.com/nprakash1/retinal-domain-adaptation}
 \clearpage
 \begin{thebibliography}{10}
 \bibitem[APTOS(2019)]{aptos} APTOS. \emph{APTOS 2019 Blindness Detection}. Kaggle, 2019. \url{https://www.kaggle.com/competitions/aptos2019-blindness-detection}.
@@ -273,8 +327,8 @@ This is an individual project by Neal Prakash. I selected the project direction 
 \bibitem[Krause et al.(2018)]{kra} Krause, J. et al. Grader variability and the importance of reference standards for evaluating machine learning models for diabetic retinopathy. \emph{Ophthalmology}, 2018.
 \bibitem[Kumar et al.(2022)]{kum} Kumar, A., Raghunathan, A., Jones, R., Ma, T., and Liang, P. Fine-tuning can distort pretrained features and underperform out-of-distribution. ICLR, 2022.
 \bibitem[Li and Hoiem(2016)]{li} Li, Z. and Hoiem, D. Learning without forgetting. ECCV, 2016.
-\bibitem[Liu et al.(2022a)]{liu} Liu, R. et al. DeepDRiD: Diabetic retinopathy---grading and image quality estimation challenge. \emph{Patterns}, 3(6):100512, 2022. \url{https://github.com/deepdrdoc/DeepDRiD}.
-\bibitem[Liu et al.(2022b)]{conv} Liu, Z. et al. A ConvNet for the 2020s. CVPR, 2022.
+\bibitem[Liu et al.(2022a)]{liu} Liu, R. et al. DeepDRiD: Diabetic retinopathy---grading and image quality estimation challenge. \emph{Patterns}, 3(6):100512, 2022a. \url{https://github.com/deepdrdoc/DeepDRiD}.
+\bibitem[Liu et al.(2022b)]{conv} Liu, Z. et al. A ConvNet for the 2020s. CVPR, 2022b.
 \bibitem[Liu et al.(2021)]{swin} Liu, Z. et al. Swin Transformer: Hierarchical vision transformer using shifted windows. ICCV, 2021.
 \bibitem[Saerens et al.(2002)]{sae} Saerens, M., Latinne, P., and Decaestecker, C. Adjusting the outputs of a classifier to new a priori probabilities: A simple procedure. \emph{Neural Computation}, 14(1):21--41, 2002.
 \bibitem[Selvaraju et al.(2017)]{cam} Selvaraju, R. R. et al. Grad-CAM: Visual explanations from deep networks via gradient-based localization. ICCV, 2017.

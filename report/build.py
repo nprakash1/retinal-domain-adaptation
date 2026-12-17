@@ -15,33 +15,36 @@ M=m.drop_duplicates(["net","seed","patients","fold","method","domain"]).groupby(
 C=c.groupby(["domain","net","patients","method","mode"])[["ba","auc","brier","ece"]].mean(); N=[10,25,50,100,250]
 def line(ax,x,y,col,mk,ls="-",**k): ax.plot(x,y,color=col,marker=mk,ms=4.6,lw=1.6,ls=ls,mec="white",mew=.7,**k)
 STY={"linear":(AQUA,"o","Linear probe"),"full":(ORANGE,"^","Full tuning"),"distill":(VIOLET,"s","Distillation"),"rank":(BLUE,"D","Ranking")}
-def legend(f,ax,n,y=-.01): h,l=ax.get_legend_handles_labels(); f.legend(h,l,loc="lower center",ncol=n,frameon=False,bbox_to_anchor=(.5,y),handlelength=2.2,columnspacing=2)
+def legend(f,ax,n,y=-.01,gap=2,size=2.2,**k): h,l=ax.get_legend_handles_labels(); f.legend(h,l,loc="lower center",ncol=n,frameon=False,bbox_to_anchor=(.5,y),handlelength=size,columnspacing=gap,**k)
+SMALL={"font.size":7.5,"xtick.labelsize":7.5,"ytick.labelsize":7.5,"xtick.major.pad":2,"ytick.major.pad":2}
 # Figure 1: the same runs under two metrics
-f,A=plt.subplots(2,3,figsize=(6.9,3.55),sharex=True,sharey="row")
+f,A=plt.subplots(2,3,figsize=(6.9,2.70),sharex=True,sharey="row")
 for j,net in enumerate(NETS):
-    for i,(v,lab) in enumerate([("balanced","Balanced accuracy (%)"),("auc","AUROC (%)")]):
+    for i,(v,lab) in enumerate([("balanced","BA (%)"),("auc","AUROC (%)")]):
         ax=A[i,j]; d=M.loc["target",net][v].unstack("method").loc[N]
         ax.axhline(d["original"].iloc[0],color=MUTED,lw=1.2,ls=(0,(4,2)),label="Original model")
         for k in ["linear","full","distill"]: line(ax,range(5),d[k],STY[k][0],STY[k][1],label=STY[k][2])
         if i==0: ax.set_title(NETS[net],fontsize=10)
         else: ax.set_xticks(range(5),N); ax.set_xlabel("Labeled target patients")
         if j==0: ax.set_ylabel(lab)
-f.tight_layout(rect=(0,.06,1,1),h_pad=1,w_pad=1); legend(f,A[0,0],4); f.savefig(OUT+"metrics.pdf"); plt.close(f)
+A[0,0].set_yticks([70,75,80,85]); A[1,0].set_yticks([86,88,90,92]); f.tight_layout(rect=(0,.07,1,1),h_pad=.8,w_pad=1); legend(f,A[0,0],4); f.savefig(OUT+"metrics.pdf"); plt.close(f)
 # Figure 2: one set of scores, three decision rules
-f,A=plt.subplots(1,3,figsize=(6.9,2.15),sharey=True)
-for ax,net in zip(A,NETS):
-    d=C.loc["target",net,100].ba.unstack("mode")*100
-    for k in ["linear","full","distill","rank"]: line(ax,range(3),d.loc[k,["fixed","threshold","affine"]],STY[k][0],STY[k][1],label=STY[k][2])
-    ax.set_xticks(range(3),["Default","New cutoff","Affine"]); ax.set_xlim(-.25,2.25); ax.set_title(NETS[net],fontsize=10)
-A[0].set_ylabel("Balanced accuracy (%)"); f.tight_layout(rect=(0,.1,1,1),w_pad=1); legend(f,A[0],4,-.02); f.savefig(OUT+"rules.pdf"); plt.close(f)
+with plt.rc_context(SMALL):
+    f,A=plt.subplots(1,3,figsize=(3.3,1.62),sharey=True)
+    for ax,net in zip(A,NETS):
+        d=C.loc["target",net,100].ba.unstack("mode")*100
+        for k in ["linear","full","distill","rank"]: line(ax,range(3),d.loc[k,["fixed","threshold","affine"]],STY[k][0],STY[k][1],label=STY[k][2])
+        ax.set_xticks(range(3),["Default","Cutoff","Affine"],fontsize=7); ax.set_xlim(-.35,2.35); ax.set_title(NETS[net],fontsize=8,pad=3); [l.set(lw=1.2,ms=3.8) for l in ax.lines]
+    A[0].set_ylabel("Target BA (%)",labelpad=2); f.tight_layout(rect=(0,.08,1,1),w_pad=.5,pad=.2); legend(f,A[0],4,-.04,.9,1.6,handletextpad=.4); f.savefig(OUT+"rules.pdf"); plt.close(f)
 # Figure 3: source accuracy of fully tuned models
-f,A=plt.subplots(1,3,figsize=(6.9,2.15),sharey=True)
-for ax,net in zip(A,NETS):
-    a=M.loc["source",net].balanced.unstack("method").loc[N]; b=M.loc["source_recalibrated",net].balanced.unstack("method").loc[N]
-    ax.axhline(a["original"].iloc[0],color=MUTED,lw=1.2,ls=(0,(4,2)),label="Original model")
-    line(ax,range(5),a["full"],ORANGE,"^",label="Full tuning, inherited cutoff"); line(ax,range(5),b["full"],BLUE,"D",label="Full tuning, new cutoff")
-    ax.set_xticks(range(5),N); ax.set_xlabel("Labeled target patients"); ax.set_title(NETS[net],fontsize=10)
-A[0].set_ylabel("Balanced accuracy (%)"); f.tight_layout(rect=(0,.1,1,1),w_pad=1); legend(f,A[0],3,-.02); f.savefig(OUT+"source.pdf"); plt.close(f)
+with plt.rc_context(SMALL):
+    f,A=plt.subplots(1,3,figsize=(3.3,1.62),sharey=True)
+    for ax,net in zip(A,NETS):
+        a=M.loc["source",net].balanced.unstack("method").loc[N]; b=M.loc["source_recalibrated",net].balanced.unstack("method").loc[N]
+        ax.axhline(a["original"].iloc[0],color=MUTED,lw=1.1,ls=(0,(4,2)),label="Original model")
+        line(ax,range(5),a["full"],ORANGE,"^",label="Inherited cutoff"); line(ax,range(5),b["full"],BLUE,"D",label="New cutoff")
+        ax.set_xticks([0,2,4],[10,50,250]); ax.get_xticklabels()[0].set_ha("left"); ax.get_xticklabels()[2].set_ha("right"); ax.set_title(NETS[net],fontsize=8,pad=3); [l.set(lw=1.2,ms=3.8) for l in ax.lines]
+    A[1].set_xlabel("Labeled target patients",labelpad=1); A[0].set_ylabel("Source BA (%)",labelpad=2); f.tight_layout(rect=(0,.1,1,1),w_pad=.5,pad=.2); legend(f,A[0],3,-.035,1.2); f.savefig(OUT+"source.pdf"); plt.close(f)
 # Tables
 def tab(name,rows): open(OUT+name+".tex","w").write("\n".join(rows)+"\n")
 o=lambda x:f"{x:.1f}"
@@ -70,9 +73,10 @@ tab("t_third",[(SHORT[n] if k=="original" else "")+f" & {l} & {o(X.ba[n,k,'shipp
 S=pd.read_csv(REPO+"severity.csv").set_index(["metric","cohort","net","method","grade"]).value.sort_index(); H=["DeepDRiD","Messidor-2"]
 flag=lambda h,n,k,g:o(S["rate",h,n,k,g] if g else 100-S["rate",h,n,k,g])
 tab("t_grade",[(SHORT[n] if k=="original" else "")+f" & {l} & "+" & ".join(flag(H[0],n,k,g) for g in range(5))+r" \\"+(r"[2pt]" if k=="full" and n!="swin_tiny" else "") for n in NETS for k,l in [("original","Original"),("linear","Linear probe"),("full","Full tuning")]])
-f,A=plt.subplots(1,3,figsize=(6.9,2.15),sharey=True)
-for ax,net in zip(A,NETS):
-    for h,col,mk in [(H[0],BLUE,"o"),(H[1],ORANGE,"^")]:
-        for k,ls,l in [("original",(0,(4,2)),"original"),("linear","-","probe")]: line(ax,range(4),S["auc",h,net,k].loc[[1,2,3,4]],col,mk,ls,label=f"{h}, {l}")
-    ax.set_xticks(range(4),["1","2","3","4"]); ax.set_xlabel("Retinopathy grade"); ax.set_title(NETS[net],fontsize=10); ax.set_ylim(50,101)
-A[0].set_ylabel("AUROC against grade 0 (%)"); f.tight_layout(rect=(0,.1,1,1),w_pad=1); legend(f,A[0],4,-.02); f.savefig(OUT+"grades.pdf"); plt.close(f)
+with plt.rc_context(SMALL):
+    f,A=plt.subplots(1,3,figsize=(3.3,1.78),sharey=True)
+    for ax,net in zip(A,NETS):
+        for h,col,mk in [(H[0],BLUE,"o"),(H[1],ORANGE,"^")]:
+            for k,ls,l in [("original",(0,(4,2)),"original"),("linear","-","probe")]: line(ax,range(4),S["auc",h,net,k].loc[[1,2,3,4]],col,mk,ls,label=f"{h}, {l}")
+        ax.set_xticks(range(4),["1","2","3","4"]); ax.set_title(NETS[net],fontsize=8,pad=3); ax.set_ylim(50,101); [l.set(lw=1.2,ms=3.8) for l in ax.lines]
+    A[1].set_xlabel("Retinopathy grade",labelpad=1); A[0].set_ylabel("AUROC against grade 0 (%)",labelpad=2); f.tight_layout(rect=(0,.17,1,1),w_pad=.5,pad=.2); legend(f,A[0],2,-.035,1.6,labelspacing=.2); f.savefig(OUT+"grades.pdf"); plt.close(f)
